@@ -82,7 +82,7 @@ ipcMain.handle('analyze-midi', async (event, filePath) => {
       if (code !== 0) {
         reject({
           error: true,
-          message: errorData || 'Python process failed',
+          message: `Python Error (Exit Code ${code}):\n${errorData}\n\nOutput:\n${outputData}`,
           code: code
         });
       } else {
@@ -135,8 +135,7 @@ ipcMain.handle('analyze-midi', async (event, filePath) => {
     pythonProcess.on('error', (error) => {
       reject({
         error: true,
-        message: `Failed to start Python process: ${error.message}`,
-        details: 'Make sure Python 3 and music21 are installed.'
+        message: `Failed to start Python process: ${error.message}\n\nDetails:\n- Python command tried: ${pythonCommand}\n- Analyzer path: ${analyzerPath}\n\nPlease ensure:\n1. Python 3 is installed\n2. Python is added to system PATH\n3. Try running in command prompt: ${pythonCommand} --version`
       });
     });
   });

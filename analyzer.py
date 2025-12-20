@@ -25,7 +25,6 @@ def analyze_midi(file_path):
             'time_signature': extract_time_signature(midi),
             'key': extract_key(midi),
             'instruments': extract_instruments(midi),
-            'pitch_range': extract_pitch_range(midi),
             'note_density': calculate_note_density(midi),
             'harmony': analyze_harmony(midi),
             'melody': analyze_melody(midi),
@@ -40,20 +39,33 @@ def analyze_midi(file_path):
 
 
 def extract_tempo(midi):
-    """Extract tempo information."""
+    """Extract ALL unique tempo markings."""
     tempos = midi.flatten().getElementsByClass(tempo.MetronomeMark)
     if tempos:
-        return round(tempos[0].number, 2)
+        unique_tempos = []
+        seen = set()
+        for t in tempos:
+            tempo_value = round(t.number, 2)
+            if tempo_value not in seen:
+                unique_tempos.append(tempo_value)
+                seen.add(tempo_value)
+        return unique_tempos if unique_tempos else None
     return None
 
 
 def extract_time_signature(midi):
-    """Extract time signature."""
+    """Extract ALL unique time signatures."""
     time_sigs = midi.flatten().getElementsByClass(meter.TimeSignature)
     if time_sigs:
-        ts = time_sigs[0]
-        return f"{ts.numerator}/{ts.denominator}"
-    return "4/4"
+        unique_sigs = []
+        seen = set()
+        for ts in time_sigs:
+            sig_str = f"{ts.numerator}/{ts.denominator}"
+            if sig_str not in seen:
+                unique_sigs.append(sig_str)
+                seen.add(sig_str)
+        return unique_sigs if unique_sigs else ["4/4"]
+    return ["4/4"]
 
 
 def extract_key(midi):
@@ -77,22 +89,6 @@ def extract_instruments(midi):
     return instruments if instruments else ["Piano"]
 
 
-def extract_pitch_range(midi):
-    """Extract the pitch range of the MIDI file."""
-    pitches = []
-    for element in midi.flatten().notesAndRests:
-        if isinstance(element, note.Note):
-            pitches.append(element.pitch.midi)
-        elif isinstance(element, chord.Chord):
-            pitches.extend([p.midi for p in element.pitches])
-
-    if pitches:
-        return {
-            'lowest': min(pitches),
-            'highest': max(pitches),
-            'range': max(pitches) - min(pitches)
-        }
-    return {'lowest': None, 'highest': None, 'range': None}
 
 
 def calculate_note_density(midi):
@@ -212,7 +208,7 @@ def analyze_harmony(midi):
 
 
 def analyze_melody(midi):
-    """Analyze melodic content."""
+    """Analyze melodic intervals - what intervals dominate the track."""
     notes_found = []
     intervals = []
 
@@ -220,23 +216,62 @@ def analyze_melody(midi):
         if isinstance(element, note.Note):
             notes_found.append(element.pitch.midi)
 
-    # Calculate intervals
+    # Calculate intervals (signed, to show direction)
     for i in range(1, len(notes_found)):
-        intervals.append(abs(notes_found[i] - notes_found[i-1]))
+        interval = notes_found[i] - notes_found[i-1]
+        intervals.append(interval)
 
     if intervals:
+        # Count interval occurrences
+        interval_counter = Counter(intervals)
+
+        # Classify intervals
+        stepwise = sum(count for interval, count in interval_counter.items() if abs(interval) <= 2)
+        small_leaps = sum(count for interval, count in interval_counter.items() if 3 <= abs(interval) <= 4)
+        large_leaps = sum(count for interval, count in interval_counter.items() if abs(interval) >= 5)
+
+        total_intervals = len(intervals)
+
+        # Get dominant intervals
+        most_common = interval_counter.most_common(10)
+        dominant_intervals = [
+            {
+                'interval': interval,
+                'semitones': abs(interval),
+                'direction': 'up' if interval > 0 else 'down' if interval < 0 else 'same',
+                'count': count,
+                'percentage': round((count / total_intervals) * 100, 2)
+            }
+            for interval, count in most_common
+        ]
+
         return {
-            'total_notes': len(notes_found),
-            'unique_notes': len(set(notes_found)),
-            'avg_interval': round(sum(intervals) / len(intervals), 2),
-            'max_interval': max(intervals)
+            'total_intervals': total_intervals,
+            'stepwise_motion': {
+                'count': stepwise,
+                'percentage': round((stepwise / total_intervals) * 100, 2)
+            },
+            'small_leaps': {
+                'count': small_leaps,
+                'percentage': round((small_leaps / total_intervals) * 100, 2)
+            },
+            'large_leaps': {
+                'count': large_leaps,
+                'percentage': round((large_leaps / total_intervals) * 100, 2)
+            },
+            'dominant_intervals': dominant_intervals,
+            'avg_interval_size': round(sum(abs(i) for i in intervals) / len(intervals), 2),
+            'max_leap': max(abs(i) for i in intervals)
         }
 
     return {
-        'total_notes': len(notes_found),
-        'unique_notes': len(set(notes_found)),
-        'avg_interval': 0,
-        'max_interval': 0
+        'total_intervals': 0,
+        'stepwise_motion': {'count': 0, 'percentage': 0},
+        'small_leaps': {'count': 0, 'percentage': 0},
+        'large_leaps': {'count': 0, 'percentage': 0},
+        'dominant_intervals': [],
+        'avg_interval_size': 0,
+        'max_leap': 0
     }
 
 
@@ -346,6 +381,70 @@ def get_notes_by_measure(midi):
     return all_measures_data
 
 
+def simplify_chord_name(chord_name):
+    """Convert verbose chord names to standard notation."""
+    # mapping for common chord types
+    replacements = {
+        ' major triad': '',
+        ' minor triad': 'm',
+        ' diminished triad': 'dim',
+        ' augmented triad': 'aug',
+        ' dominant seventh chord': '7',
+        ' major seventh chord': 'maj7',
+        ' minor seventh chord': 'm7',
+        ' half-diminished seventh chord': 'm7b5',
+        ' diminished seventh chord': 'dim7',
+        ' minor-major seventh chord': 'mM7',
+        ' augmented major seventh chord': 'augM7',
+        ' seventh chord': '7',
+        ' triad': '',
+        '-': '',  # Remove hyphens like in "D-minor"
+    }
+
+    simplified = chord_name
+    for old, new in replacements.items():
+        simplified = simplified.replace(old, new)
+
+    return simplified.strip()
+
+
+def collapse_consecutive_chords(chords_list):
+    """Collapse consecutive identical chords into one entry with combined duration."""
+    if not chords_list:
+        return []
+
+    collapsed = []
+    current_chord = None
+    current_duration = 0
+
+    for chord in chords_list:
+        chord_name = chord['name']
+        duration = chord['duration']
+
+        if current_chord == chord_name:
+            # Same chord, add to duration
+            current_duration += duration
+        else:
+            # Different chord, save previous if exists
+            if current_chord is not None:
+                collapsed.append({
+                    'name': current_chord,
+                    'duration': round(current_duration, 2)
+                })
+            # Start new chord
+            current_chord = chord_name
+            current_duration = duration
+
+    # Don't forget the last chord
+    if current_chord is not None:
+        collapsed.append({
+            'name': current_chord,
+            'duration': round(current_duration, 2)
+        })
+
+    return collapsed
+
+
 def generate_ai_prompt(analysis_data):
     """Generate an AI-ready prompt for metadata creation."""
 
@@ -364,9 +463,16 @@ def generate_ai_prompt(analysis_data):
 
         for prog in chord_progression:
             measure_num = prog['measure']
+
+            # Collapse consecutive identical chords
+            collapsed_chords = collapse_consecutive_chords(prog['chords'])
+
+            # Format with simplified names
             chords_list = []
-            for c in prog['chords']:
-                chords_list.append(f"{c['name']} ({c['duration']})")
+            for c in collapsed_chords:
+                simplified_name = simplify_chord_name(c['name'])
+                chords_list.append(f"{simplified_name} ({c['duration']})")
+
             chord_prog_text += f"Measure {measure_num}: {' -> '.join(chords_list)}\n"
 
     # Format notes by measure (sampled sections)
@@ -390,34 +496,60 @@ def generate_ai_prompt(analysis_data):
                         notes_list.append(n['pitch'])
                 notes_text += f"Part {measure_data['part']}, Measure {measure_data['measure']}: {', '.join(notes_list)}\n"
 
+    # Format tempo
+    tempo_info = analysis_data.get('tempo')
+    if tempo_info and isinstance(tempo_info, list):
+        tempo_str = ', '.join([f"{t} BPM" for t in tempo_info])
+    elif tempo_info:
+        tempo_str = f"{tempo_info} BPM"
+    else:
+        tempo_str = "Unknown"
+
+    # Format time signature
+    time_sig_info = analysis_data.get('time_signature', ['4/4'])
+    if isinstance(time_sig_info, list):
+        time_sig_str = ', '.join(time_sig_info)
+    else:
+        time_sig_str = time_sig_info
+
+    # Format melodic intervals
+    melody = analysis_data.get('melody', {})
+    dominant_intervals = melody.get('dominant_intervals', [])
+    intervals_text = ""
+    if dominant_intervals:
+        intervals_text = "\n### Dominant Melodic Intervals:\n"
+        for interval_data in dominant_intervals[:5]:
+            intervals_text += f"  - {interval_data['direction'].capitalize()} {interval_data['semitones']} semitones: {interval_data['count']} times ({interval_data['percentage']}%)\n"
+
+    stepwise = melody.get('stepwise_motion', {})
+    small_leaps = melody.get('small_leaps', {})
+    large_leaps = melody.get('large_leaps', {})
+
     prompt = """Please generate metadata for a MIDI music file based on the following analysis:
 
 ## MIDI Analysis Data
 
 ### Basic Information
 - Duration: {duration} quarter notes
-- Tempo: {tempo} BPM
+- Tempo: {tempo}
 - Time Signature: {time_signature}
 - Key: {key}
 
 ### Instruments
 {instruments}
 
-### Pitch Information
-- Lowest Note: MIDI {pitch_low}
-- Highest Note: MIDI {pitch_high}
-- Range: {pitch_range} semitones
-
 ### Harmonic Analysis
 - Total Chords: {total_chords}
 - Unique Chords: {unique_chords}
 - Most Common Chords: {common_chords}{chord_progression}
 
-### Melodic Analysis
-- Total Notes: {total_notes}
-- Unique Notes: {unique_notes}
-- Average Interval: {avg_interval} semitones
-- Maximum Interval: {max_interval} semitones{notes_by_measure}
+### Melodic Interval Analysis
+- Total Intervals: {total_intervals}
+- Stepwise Motion (±1-2 semitones): {stepwise_count} ({stepwise_pct}%)
+- Small Leaps (3-4 semitones): {small_leaps_count} ({small_leaps_pct}%)
+- Large Leaps (5+ semitones): {large_leaps_count} ({large_leaps_pct}%)
+- Average Interval Size: {avg_interval_size} semitones
+- Maximum Leap: {max_leap} semitones{intervals_detail}{notes_by_measure}
 
 ### Rhythmic Analysis
 - Note Density: {note_density} notes per measure
@@ -440,21 +572,24 @@ Please format your response as:
 **Tags:** [tag1, tag2, tag3, tag4, tag5, ... tag50]
 """.format(
         duration=analysis_data.get('duration', 'Unknown'),
-        tempo=analysis_data.get('tempo', 'Unknown'),
-        time_signature=analysis_data.get('time_signature', 'Unknown'),
+        tempo=tempo_str,
+        time_signature=time_sig_str,
         key=analysis_data.get('key', 'Unknown'),
         instruments=', '.join(analysis_data.get('instruments', [])),
-        pitch_low=analysis_data.get('pitch_range', {}).get('lowest', 'Unknown'),
-        pitch_high=analysis_data.get('pitch_range', {}).get('highest', 'Unknown'),
-        pitch_range=analysis_data.get('pitch_range', {}).get('range', 'Unknown'),
         total_chords=harmony.get('total_chords', 0),
         unique_chords=harmony.get('unique_chords', 0),
         common_chords=', '.join([c['chord'] for c in harmony.get('common_chords', [])[:10]]),
         chord_progression=chord_prog_text,
-        total_notes=analysis_data.get('melody', {}).get('total_notes', 0),
-        unique_notes=analysis_data.get('melody', {}).get('unique_notes', 0),
-        avg_interval=analysis_data.get('melody', {}).get('avg_interval', 0),
-        max_interval=analysis_data.get('melody', {}).get('max_interval', 0),
+        total_intervals=melody.get('total_intervals', 0),
+        stepwise_count=stepwise.get('count', 0),
+        stepwise_pct=stepwise.get('percentage', 0),
+        small_leaps_count=small_leaps.get('count', 0),
+        small_leaps_pct=small_leaps.get('percentage', 0),
+        large_leaps_count=large_leaps.get('count', 0),
+        large_leaps_pct=large_leaps.get('percentage', 0),
+        avg_interval_size=melody.get('avg_interval_size', 0),
+        max_leap=melody.get('max_leap', 0),
+        intervals_detail=intervals_text,
         notes_by_measure=notes_text,
         note_density=analysis_data.get('note_density', 0),
         common_durations=', '.join([f"{d['duration']} ({d['count']}x)" for d in analysis_data.get('rhythm', {}).get('common_durations', [])[:3]])
