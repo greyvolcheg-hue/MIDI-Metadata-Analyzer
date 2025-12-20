@@ -60,12 +60,22 @@ ipcMain.handle('select-file', async () => {
 // Handle MIDI analysis
 ipcMain.handle('analyze-midi', async (event, filePath) => {
   return new Promise((resolve, reject) => {
-    // Find Python executable
-    const pythonCommand = process.platform === 'win32' ? 'python' : 'python3';
-    const analyzerPath = path.join(__dirname, 'analyzer.py');
+    // Check if running in production (bundled) or development
+    const isDev = !app.isPackaged;
 
-    // Spawn Python process
-    const pythonProcess = spawn(pythonCommand, [analyzerPath, filePath]);
+    let analyzerPath;
+    let pythonProcess;
+
+    if (isDev) {
+      // Development: use Python script
+      const pythonCommand = process.platform === 'win32' ? 'python' : 'python3';
+      analyzerPath = path.join(__dirname, 'analyzer.py');
+      pythonProcess = spawn(pythonCommand, [analyzerPath, filePath]);
+    } else {
+      // Production: use bundled executable
+      analyzerPath = path.join(process.resourcesPath, 'midi_analyzer.exe');
+      pythonProcess = spawn(analyzerPath, [filePath]);
+    }
 
     let outputData = '';
     let errorData = '';

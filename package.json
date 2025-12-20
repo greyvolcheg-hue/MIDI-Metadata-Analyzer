@@ -5,7 +5,8 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder"
+    "build": "electron-builder",
+    "build:win": "electron-builder --win"
   },
   "keywords": [
     "midi",
@@ -14,12 +15,35 @@
     "ai",
     "analysis"
   ],
-  "author": "",
+  "author": "Element 14",
   "license": "MIT",
+  "build": {
+    "appId": "com.element14.midi-metadata-analyzer",
+    "productName": "MIDI Metadata Analyzer",
+    "win": {
+      "target": "portable",
+      "icon": "icon.ico",
+      "sign": null
+    },
+    "files": [
+      "main.js",
+      "index.html",
+      "analyzer.py",
+      "icon.ico",
+      "node_modules/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/midi_analyzer.exe",
+        "to": "midi_analyzer.exe"
+      }
+    ],
+    "asarUnpack": []
+  },
   "devDependencies": {
-    "electron": "^28.0.0"
+    "electron": "^28.0.0",
+    "electron-builder": "^24.13.3"
   },
   "dependencies": {
-    "electron": "^28.0.0"
   }
 }
